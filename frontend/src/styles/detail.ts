@@ -1,38 +1,5 @@
 import { css } from "@emotion/react";
 
-export const photoTabs = css`
-  margin-top: 0.75rem;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 7px;
-  & button {
-    border-radius: 0.375rem;
-    border-width: 1px;
-    border-color: rgb(226 234 243);
-    background-color: rgb(255 255 255);
-    padding-left: 9px;
-    padding-right: 9px;
-    padding-top: 7px;
-    padding-bottom: 7px;
-    font-size: 10px;
-    font-weight: 700;
-    color: rgb(140 155 176);
-  }
-`;
-
-export const photoTabActive = css`
-  border-color: rgb(188 208 251) !important;
-  background-color: rgb(237 243 255) !important;
-  color: rgb(68 121 228) !important;
-`;
-
-export const photoTabMeta = css`
-  align-self: center;
-  margin-left: auto;
-  font-size: 10px;
-  color: rgb(143 158 179);
-`;
-
 export const actionTitle = css`
   margin-bottom: 0.625rem;
   font-size: 11px;
@@ -45,39 +12,6 @@ export const actionHint = css`
   font-size: 10px;
   line-height: 1.6;
   color: rgb(166 179 194);
-`;
-
-export const submitButton = css`
-  margin-top: 7px;
-  display: inline-flex;
-  min-height: 39px;
-  width: 100%;
-  align-items: center;
-  justify-content: center;
-  border-radius: 0.5rem;
-  border-width: 1px;
-  border-color: rgb(220 229 240);
-  border-color: rgb(50 111 233);
-  background-color: rgb(50 111 233);
-  padding-top: 0.625rem;
-  padding-bottom: 0.625rem;
-  padding-left: 5px;
-  padding-right: 5px;
-  padding-top: 9px;
-  padding-bottom: 9px;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-size: 11px;
-  font-weight: 700;
-  color: rgb(255 255 255);
-  box-shadow: 0 4px 10px #326fe91b;
-  &:hover:enabled {
-    filter: brightness(0.97);
-  }
-  &:disabled {
-    cursor: not-allowed;
-    opacity: 0.45;
-  }
 `;
 
 export const actionButtonGroup = css`
@@ -227,41 +161,6 @@ export const detailPanel = css`
   }
 `;
 
-export const detailOverlay = css`
-  position: fixed;
-  inset: 0;
-  z-index: 40;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  background-color: rgb(15 23 42 / 0.32);
-  padding: 16px;
-`;
-
-export const detailModal = css`
-  width: min(100%, 400px);
-  max-height: calc(100vh - 32px);
-  overflow-y: auto;
-  border-radius: 10px;
-  border-width: 1px;
-  border-color: rgb(218 228 240);
-  background-color: rgb(255 255 255);
-  padding: 14px;
-  box-shadow: 0 18px 45px rgb(41 73 125 / 0.18);
-  & [data-photo="large"] {
-    height: 145px;
-  }
-  & [data-detail-section="modal"] {
-    margin-top: 10px;
-    padding-top: 10px;
-  }
-  & [data-detail-section="modal"] button {
-    min-height: 33px;
-    padding-top: 6px;
-    padding-bottom: 6px;
-  }
-`;
-
 export const detailHeader = css`
   margin-bottom: 17px;
   display: flex;
@@ -352,17 +251,6 @@ export const historySection = css`
   }
 `;
 
-export const modalNavigation = css`
-  display: flex;
-  justify-content: space-between;
-  margin-top: 18px;
-  border-top-width: 1px;
-  border-color: rgb(237 241 246);
-  padding-top: 14px;
-  font-size: 10px;
-  color: rgb(119 139 165);
-`;
-
 export const photo = css`
   position: relative;
   display: flex;
@@ -393,6 +281,18 @@ export const largePhoto = css`
   }
 `;
 
+export const submittedPhoto = css`
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+`;
+
+export const submittedPhotoLarge = css`
+  object-fit: contain;
+`;
+
 export const pendingPhoto = css`
   background-color: rgb(246 248 251) !important;
 `;
@@ -400,28 +300,4 @@ export const pendingPhoto = css`
 export const photoSymbol = css`
   font-size: 25px;
   color: rgb(183 200 220);
-`;
-
-export const detectionBox = css`
-  position: absolute;
-  left: 37%;
-  top: 31%;
-  height: 39%;
-  width: 28%;
-  border-radius: 0.125rem;
-  border-width: 1px;
-  border-color: rgb(99 144 237);
-  & span {
-    position: absolute;
-    left: -1px;
-    top: -19px;
-    border-radius: 0.25rem;
-    background-color: rgb(93 137 228);
-    padding-left: 0.375rem;
-    padding-right: 0.375rem;
-    padding-top: 3px;
-    padding-bottom: 3px;
-    font-size: 9px;
-    color: rgb(255 255 255);
-  }
 `;

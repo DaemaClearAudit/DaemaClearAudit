@@ -163,50 +163,6 @@ export const brandMark = css`
   color: rgb(255 255 255);
 `;
 
-export const headerMeta = css`
-  display: flex;
-  align-items: center;
-  gap: 22px;
-`;
-
-export const prototypeLabel = css`
-  font-size: 10px;
-  color: rgb(114 132 159);
-  @media (max-width: 380px) {
-    & {
-      display: none;
-    }
-  }
-  @media (min-width: 768px) {
-    & {
-      font-size: 0.75rem;
-      line-height: 1rem;
-    }
-  }
-`;
-
-export const statusDot = css`
-  margin-right: 5px;
-  display: inline-block;
-  height: 7px;
-  width: 7px;
-  border-radius: 9999px;
-  background-color: rgb(81 191 153);
-`;
-
-export const userAvatar = css`
-  display: grid;
-  height: 34px;
-  width: 34px;
-  place-items: center;
-  border-radius: 9999px;
-  background-color: rgb(232 239 255);
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 700;
-  color: rgb(68 116 216);
-`;
-
 export const appLayout = css`
   min-height: calc(100vh - 72px);
   @media (min-width: 768px) {
@@ -723,37 +679,6 @@ export const areaCardFooter = css`
     display: block;
     color: rgb(107 145 219);
   }
-`;
-
-export const prototypeNotice = css`
-  margin-top: 22px;
-  display: flex;
-  align-items: flex-start;
-  gap: 0.75rem;
-  border-radius: 10px;
-  border-width: 1px;
-  border-color: rgb(223 234 255);
-  background-color: rgb(240 246 255);
-  padding-left: 19px;
-  padding-right: 19px;
-  padding-top: 17px;
-  padding-bottom: 17px;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  color: rgb(82 118 183);
-  & > span {
-    font-size: 1.125rem;
-    line-height: 1.75rem;
-  }
-  & p {
-    margin-top: 5px;
-    font-size: 11px;
-    color: rgb(138 159 190);
-  }
-`;
-
-export const noticeIcon = css`
-  flex-shrink: 0;
 `;
 
 export const appRoot = css`

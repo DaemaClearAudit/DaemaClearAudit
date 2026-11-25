@@ -78,10 +78,6 @@ interface JobResponse {
   failed_items: Array<{ code: string; message: string; table_id?: string }>;
 }
 
-interface SessionCreateResponse extends SessionSummaryResponse {
-  session_id: string;
-}
-
 function toStatus(value: string): Status {
   const normalized = value.toUpperCase();
   if (["PASS", "FAIL", "REVIEW", "ERROR", "PENDING"].includes(normalized)) {
@@ -109,14 +105,17 @@ async function getTableData(sessionId: string, row: BackendTableRow): Promise<Ta
   const [detail, history] = await Promise.all([
     request<TableDetailResponse>(`/sessions/${sessionId}/tables/${row.table_id}`).catch(() => null),
     request<TableHistoryResponse>(`/sessions/${sessionId}/tables/${row.table_id}/history`).catch(
-      () => ({ items: [] }),
+      () => null,
     ),
   ]);
   const finalResult = detail?.final_result;
   const aiResult = detail?.ai_result;
-  const source = finalResult?.source ?? row.source;
+  const source = finalResult ? finalResult.source : row.source;
+  const resultVersion = finalResult?.result_version;
+  const entries = history?.items ?? [];
+  const historyVersion = entries[entries.length - 1]?.version ?? 0;
 
-  const mappedHistory: HistoryEntry[] = history.items.map((item) => ({
+  const mappedHistory: HistoryEntry[] = entries.map((item) => ({
     text: historyText(item),
     time: historyTime(item.created_at),
   }));
@@ -126,58 +125,65 @@ async function getTableData(sessionId: string, row: BackendTableRow): Promise<Ta
     area: toArea(row.zone_id),
     status: toStatus(finalResult?.status ?? row.status),
     reason: finalResult?.reason ?? aiResult?.reason ?? "",
-    confidence: aiResult?.confidence ?? row.confidence,
+    confidence: detail ? (aiResult?.confidence ?? null) : row.confidence,
     revised: source === "MANUAL" || source === "RESET",
     history: mappedHistory,
     source,
-    imageUrl: apiUrl(detail?.image?.url ?? row.image_url ?? ""),
-    submissionId: detail?.image?.submission_id ?? row.submission_id,
-    submittedAt: detail?.image?.submitted_at ?? row.submitted_at,
-    resultVersion: finalResult?.result_version ?? row.result_version,
+    imageUrl: apiUrl((detail ? detail.image?.url : row.image_url) ?? ""),
+    submissionId: (detail ? detail.image?.submission_id : row.submission_id) ?? null,
+    submittedAt: (detail ? detail.image?.submitted_at : row.submitted_at) ?? null,
+    resultVersion: history && historyVersion >= (resultVersion ?? 0) ? resultVersion : undefined,
   };
 }
 
-async function getSessionData(summary: SessionSummaryResponse, index: number): Promise<Session> {
+function matchesTableRow(table: Table, row: BackendTableRow): boolean {
+  return (
+    table.resultVersion === row.result_version &&
+    table.submissionId === row.submission_id &&
+    table.status === toStatus(row.status) &&
+    table.source === row.source &&
+    table.area === toArea(row.zone_id) &&
+    table.imageUrl === apiUrl(row.image_url ?? "")
+  );
+}
+
+async function getSessionData(
+  summary: SessionSummaryResponse,
+  previous?: Session,
+): Promise<Session> {
   const tables = await request<TableListResponse>(`/sessions/${summary.session_id}/tables`);
+  const previousTables = new Map(previous?.tables.map((table) => [table.id, table]));
   const mappedTables = await Promise.all(
-    tables.items.map((table) => getTableData(summary.session_id, table)),
+    tables.items.map((row) => {
+      const existing = previousTables.get(row.table_id);
+      return existing && matchesTableRow(existing, row)
+        ? existing
+        : getTableData(summary.session_id, row);
+    }),
   );
 
   return {
     id: summary.session_id,
-    name: `${index + 1}회차`,
     date: summary.inspection_date,
     closed: summary.status === "CLOSED",
     tables: mappedTables,
   };
 }
 
-export async function fetchInspectionData(): Promise<AppData> {
+export async function fetchInspectionData(previous: AppData): Promise<AppData> {
   const response = await request<SessionListResponse>("/sessions");
-  let items = response.items;
-
-  if (!items.length) {
-    const today = new Date().toISOString().slice(0, 10);
-    const created = await request<SessionCreateResponse>("/sessions", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        inspection_date: today,
-        started_at: new Date().toISOString(),
-        expected_table_count: 16,
-        zone_count: 4,
-      }),
-    });
-    items = [created];
-  }
-
+  const previousSessions = new Map(previous.sessions.map((session) => [session.id, session]));
   return {
-    sessions: await Promise.all(items.map((item, index) => getSessionData(item, index))),
+    sessions: await Promise.all(
+      response.items.map((summary) =>
+        getSessionData(summary, previousSessions.get(summary.session_id)),
+      ),
+    ),
   };
 }
 
 export function createApiSession(inspectionDate: string) {
-  return request<SessionCreateResponse>("/sessions", {
+  return request<SessionSummaryResponse>("/sessions", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
@@ -213,17 +219,6 @@ export function reprocessApiTable(sessionId: string, tableId: string, reason: st
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ reason: reason || "관리자가 재판독을 요청했습니다.", force: true }),
-    },
-  );
-}
-
-export function processApiTable(sessionId: string, tableId: string) {
-  return request<{ job_id: string; session_id: string; status: string }>(
-    `/sessions/${sessionId}/process`,
-    {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ table_ids: [tableId], force: true }),
     },
   );
 }

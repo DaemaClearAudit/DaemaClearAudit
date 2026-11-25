@@ -1,9 +1,7 @@
 import * as styles from "../../styles";
 import { useInspection } from "../../hooks/useInspection";
 import { InspectionStats } from "../../components/inspection/InspectionStats";
-import { InspectionDetail } from "../../components/inspection/InspectionDetail";
 import { Button } from "../../components/common/Button/Button";
-import { Input } from "../../components/common/Input/Input";
 import { Modal } from "../../components/common/Modal/Modal";
 import { DashboardPage } from "../DashboardPage/DashboardPage";
 import { ManagePage } from "../ManagePage/ManagePage";
@@ -14,30 +12,29 @@ import { inspectionRoutes } from "../../router";
 export function InspectionPage() {
   const {
     data,
+    loading,
+    loadError,
+    loadInspection,
     view,
     selectedArea,
-    setSelectedArea,
+    selectArea,
     filter,
     setFilter,
-    selectedId,
-    setSelectedId,
     search,
     setSearch,
     detailOpen,
     setDetailOpen,
-    overlay,
-    setOverlay,
     message,
     setMessage,
     reason,
     setReason,
     dialogOpen,
     setDialogOpen,
-    sessionName,
-    setSessionName,
+    creatingSession,
     session,
     sessionLabel,
     tables,
+    areaTables,
     c,
     queue,
     selected,
@@ -46,7 +43,7 @@ export function InspectionPage() {
     updateSelected,
     changeSession,
     createSession,
-    toggleSession,
+    closeSession,
     navigate,
     selectTable,
   } = useInspection();
@@ -62,12 +59,6 @@ export function InspectionPage() {
             <small>청소 점검 관리</small>
           </div>
         </div>
-        <div css={styles.headerMeta}>
-          <span css={styles.prototypeLabel}>
-            <span css={styles.statusDot} /> 프로토타입 · 예시 데이터
-          </span>
-          <span css={styles.userAvatar}>관</span>
-        </div>
       </header>
       <div css={styles.appLayout}>
         <aside css={styles.sidebar}>
@@ -76,6 +67,7 @@ export function InspectionPage() {
             {inspectionRoutes.map(({ id, icon: Icon, label }) => (
               <button
                 key={id}
+                aria-current={view === id ? "page" : undefined}
                 onClick={() => navigate(id)}
                 css={[styles.navItem, view === id ? styles.navItemActive : null]}
               >
@@ -114,39 +106,48 @@ export function InspectionPage() {
               </p>
             </div>
             <div css={styles.sessionControls}>
-              <select
-                aria-label="검사 회차 선택"
-                value={session.id}
-                onChange={(e) => changeSession(e.target.value)}
-              >
-                {data.sessions.map((s, index) => (
-                  <option key={s.id} value={s.id}>
-                    {index + 1}회차
-                    {s.closed ? " · 종료" : ""}
-                  </option>
-                ))}
-              </select>
-              <button css={styles.primaryButton} onClick={() => setDialogOpen(true)}>
-                <Plus aria-hidden="true" size={15} css={styles.smallIcon} /> 새 검사 회차
-              </button>
+              {session && (
+                <select
+                  aria-label="검사 회차 선택"
+                  value={session.id}
+                  onChange={(e) => changeSession(e.target.value)}
+                >
+                  {data.sessions.map((s, index) => (
+                    <option key={s.id} value={s.id}>
+                      {index + 1}회차
+                      {s.closed ? " · 종료" : ""}
+                    </option>
+                  ))}
+                </select>
+              )}
+              {!loading && !loadError && (
+                <button css={styles.primaryButton} onClick={() => setDialogOpen(true)}>
+                  <Plus aria-hidden="true" size={15} css={styles.smallIcon} /> 새 검사 회차
+                </button>
+              )}
             </div>
           </div>
-          <div css={styles.sessionBanner}>
-            <div>
-              <span css={styles.calendarIcon}>
-                <CalendarDays aria-hidden="true" size={16} />
-              </span>
-              <b>{sessionLabel}</b>
-              <span>{formatDate(session.date)}</span>
-              <span css={[styles.sessionState, session.closed ? styles.closedSessionState : null]}>
-                {session.closed ? "종료됨" : "진행 중"}
-              </span>
+          {session && (
+            <div css={styles.sessionBanner}>
+              <div>
+                <span css={styles.calendarIcon}>
+                  <CalendarDays aria-hidden="true" size={16} />
+                </span>
+                <b>{sessionLabel}</b>
+                <span>{formatDate(session.date)}</span>
+                <span
+                  css={[styles.sessionState, session.closed ? styles.closedSessionState : null]}
+                >
+                  {session.closed ? "종료됨" : "진행 중"}
+                </span>
+              </div>
+              {!session.closed && (
+                <button css={styles.sessionToggle} onClick={closeSession}>
+                  회차 종료 <ArrowRight aria-hidden="true" size={13} css={styles.arrowIcon} />
+                </button>
+              )}
             </div>
-            <button css={styles.sessionToggle} onClick={toggleSession}>
-              {session.closed ? "회차 다시 열기" : "회차 종료"}{" "}
-              <ArrowRight aria-hidden="true" size={13} css={styles.arrowIcon} />
-            </button>
-          </div>
+          )}
           {message && (
             <div css={styles.statusMessage} role="status">
               {message}
@@ -155,102 +156,81 @@ export function InspectionPage() {
               </button>
             </div>
           )}
-          <InspectionStats c={c} />
-          {view === "dashboard" && (
+          {loading && (
+            <div css={styles.emptyState} role="status">
+              점검 데이터를 불러오는 중입니다.
+            </div>
+          )}
+          {loadError && (
+            <div css={styles.emptyState}>
+              <p role="alert">{loadError}</p>
+              <button css={styles.textButton} onClick={loadInspection}>
+                다시 시도
+              </button>
+            </div>
+          )}
+          {!loading && !loadError && !session && (
+            <div css={styles.emptyState}>등록된 검사 회차가 없습니다.</div>
+          )}
+          {session && <InspectionStats c={c} total={tables.length} />}
+          {session && view === "dashboard" && (
             <DashboardPage
               tables={tables}
               onOpenManage={() => navigate("manage")}
-              onSelectArea={(area) => {
-                setSelectedArea(area);
-                setSelectedId(`${area}-04`);
-                setFilter("전체");
-                setReason("");
-                setOverlay(false);
-                setDetailOpen(true);
-              }}
+              onSelectArea={(area) => navigate("manage", area)}
             />
           )}
-          {view === "dashboard" && detailOpen && (
-            <InspectionDetail
-              table={selected}
-              closed={session.closed}
-              reason={reason}
-              onReasonChange={setReason}
-              onUpdate={updateSelected}
-              overlay={overlay}
-              onOverlayChange={setOverlay}
-              sessionDate={session.date}
-              onClose={() => setDetailOpen(false)}
-              modal
-            />
-          )}
-          {view === "manage" && (
+          {session && view === "manage" && (
             <ManagePage
-              tables={tables}
+              tables={areaTables}
               visibleTables={visible}
-              counts={c}
               selectedArea={selectedArea}
               filter={filter}
-              selectedId={selectedId}
+              selected={selected}
               search={search}
               detailOpen={detailOpen}
               closed={session.closed}
               reason={reason}
-              overlay={overlay}
               sessionDate={session.date}
-              onAreaChange={setSelectedArea}
+              onAreaChange={selectArea}
               onFilterChange={setFilter}
               onSelectTable={selectTable}
               onSearchChange={setSearch}
               onDetailToggle={setDetailOpen}
               onReasonChange={setReason}
               onUpdate={updateSelected}
-              onOverlayChange={setOverlay}
             />
           )}
-          {view === "review" && (
+          {session && view === "review" && (
             <ReviewPage
               tables={tables}
               queue={queue}
               reviewTable={reviewTable}
               closed={session.closed}
               reason={reason}
-              overlay={overlay}
               sessionDate={session.date}
               onSelectTable={selectTable}
-              onOverlayChange={setOverlay}
               onReasonChange={setReason}
               onUpdate={updateSelected}
               onOpenManage={() => navigate("manage")}
             />
-          )}{" "}
+          )}
         </main>
       </div>
       <Modal
         open={dialogOpen}
         title="새 검사 회차"
-        description="새로운 청소 점검을 시작합니다."
+        description="새 검사 회차에 A~D 구역의 테이블 16개를 준비합니다."
         onClose={() => setDialogOpen(false)}
       >
         <form onSubmit={createSession}>
-          <label htmlFor="session-name" css={styles.formLabel}>
-            회차 이름
-          </label>
-          <Input
-            id="session-name"
-            value={sessionName}
-            onChange={(event) => setSessionName(event.target.value)}
-            placeholder="예: 2회차"
-            maxLength={40}
-            required
-            autoFocus
-          />
-          <p css={styles.formHint}>회차를 만들면 A~D 구역의 테이블 16개가 준비됩니다.</p>
           <div css={styles.modalActions}>
-            <Button type="button" onClick={() => setDialogOpen(false)}>
+            <Button type="button" onClick={() => setDialogOpen(false)} disabled={creatingSession}>
               취소
             </Button>
-            <Button variant="primary">회차 만들기</Button>
+            <Button variant="primary" disabled={creatingSession}>
+              {creatingSession ? "만드는 중…" : "회차 만들기"}
+            </Button>
           </div>
         </form>
       </Modal>
