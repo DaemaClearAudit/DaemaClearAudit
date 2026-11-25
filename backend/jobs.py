@@ -3,6 +3,47 @@ import re
 import ai
 import google_api
 from db import get_db, new_id, now
+from datetime import datetime
+from threading import Lock
+from zoneinfo import ZoneInfo
+
+job_lock = Lock()
+
+
+def run_serialized(task, *args):
+    with job_lock:
+        task(*args)
+
+
+def sheet_datetime(value):
+    if not value:
+        return None
+    value = str(value).strip()
+    try:
+        parsed = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        korean = re.fullmatch(
+            r"(\d{4})\.\s*(\d+)\.\s*(\d+)\.?\s*(?:(오전|오후)\s*)?(\d+):(\d+)(?::(\d+))?",
+            value,
+        )
+        if korean:
+            year, month, day, period, hour, minute, second = korean.groups()
+            hour = int(hour)
+            if period:
+                hour = hour % 12 + (12 if period == "오후" else 0)
+            try:
+                return datetime(int(year), int(month), int(day), hour, int(minute), int(second or 0))
+            except ValueError:
+                return None
+        for pattern in ("%m/%d/%Y %H:%M:%S", "%m/%d/%Y %I:%M:%S %p"):
+            try:
+                return datetime.strptime(value, pattern)
+            except ValueError:
+                continue
+        return None
+    if parsed.tzinfo:
+        return parsed.astimezone(ZoneInfo("Asia/Seoul")).replace(tzinfo=None)
+    return parsed
 
 
 # ---------------------------------------------------------------- 1. 시트 데이터 파싱
@@ -18,9 +59,9 @@ def find_columns(header: list) -> dict:
             cols["photo"] = idx
         elif "회차" in h or "session" in h:
             cols["session"] = idx
-        elif "구역" in h or "zone" in h:
+        elif "구역" in h or "모둠" in h or "zone" in h:
             cols["zone"] = idx
-        elif "테이블" in h or "table" in h:
+        elif "테이블" in h or "자리" in h or "table" in h:
             cols["table"] = idx
         elif "이름" in h or "제출자" in h or "이메일" in h or "name" in h:
             cols["submitter"] = idx
@@ -59,7 +100,7 @@ def get_cell(row: list, cols: dict, key: str):
     return row[idx]
 
 
-def parse_sheet_rows(values: list, session: dict) -> list:
+def parse_sheet_rows(values: list, session: dict, since=None) -> list:
     """시트 전체 행에서 현재 검사 회차에 해당하는 제출 목록을 추출한다."""
     if not values:
         return []
@@ -74,6 +115,10 @@ def parse_sheet_rows(values: list, session: dict) -> list:
         # 회차 열이 있으면 회차 ID나 날짜가 일치하는 행만 가져온다
         if session_cell:
             if session["session_id"] not in session_cell and session["inspection_date"] not in session_cell:
+                continue
+        if since is not None and session_cell != session["session_id"]:
+            submitted = sheet_datetime(submitted_at)
+            if submitted is None or submitted < since:
                 continue
 
         table_id = normalize_table_id(get_cell(row, cols, "zone"), get_cell(row, cols, "table"))
@@ -98,13 +143,23 @@ def parse_sheet_rows(values: list, session: dict) -> list:
 def get_latest_results(con, session_id: str) -> dict:
     """테이블마다 가장 최신(version이 가장 큰) 결과를 딕셔너리로 반환한다."""
     rows = con.execute(
-        "SELECT * FROM results WHERE session_id=? ORDER BY version ASC",
+        """SELECT r.*, s.drive_file_id FROM results r
+           LEFT JOIN submissions s ON r.submission_id=s.submission_id
+           WHERE r.session_id=? ORDER BY r.version ASC""",
         (session_id,),
     ).fetchall()
     latest = {}
     for r in rows:
         latest[r["table_id"]] = dict(r)  # 순서대로 덮어쓰면 마지막이 최신 버전이 됨
     return latest
+
+
+def matches_submission(result, submission):
+    if not result:
+        return False
+    return result["submission_id"] == submission["submission_id"] or (
+        bool(submission["drive_file_id"]) and result["drive_file_id"] == submission["drive_file_id"]
+    )
 
 
 def save_result(con, session_id: str, table_id: str, source: str, status: str, reason: str,
@@ -159,9 +214,13 @@ def validate_submissions(con, session_id: str, auto_resolve: bool = False) -> di
     table_ids = [r["table_id"] for r in table_rows]
 
     subs = con.execute(
-        "SELECT * FROM submissions WHERE session_id=? ORDER BY submitted_at, created_at",
+        "SELECT * FROM submissions WHERE session_id=? ORDER BY submitted_at, created_at, rowid",
         (session_id,),
     ).fetchall()
+    if auto_resolve:
+        subs.sort(key=lambda row: (
+            sheet_datetime(row["submitted_at"]) or datetime.min, row["created_at"] or "",
+        ))
 
     status_map = {}
     by_table = {}
@@ -236,7 +295,7 @@ def create_job(con, job_type: str, session_id: str, total: int, params: dict) ->
     return {"job_id": job_id, "created_at": created}
 
 
-def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_sync: bool):
+def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_sync: bool, *, since=None, auto_resolve=False):
     """백그라운드에서 Google Sheets의 제출 내역을 읽어 DB에 저장한다."""
     con = get_db()
     con.execute("UPDATE jobs SET status='RUNNING', started_at=? WHERE job_id=?", (now(), job_id))
@@ -244,57 +303,73 @@ def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_
 
     try:
         session = dict(con.execute("SELECT * FROM sessions WHERE session_id=?", (session_id,)).fetchone())
-        values = google_api.read_sheet(sheet_id)
-        rows = parse_sheet_rows(values, session)
+        if session["status"] == "CLOSED":
+            raise ValueError("종료된 회차는 동기화할 수 없습니다.")
+        rows = parse_sheet_rows(google_api.read_sheet(sheet_id), session, since)
 
+        con.execute("BEGIN IMMEDIATE")
+        if con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()["status"] == "CLOSED":
+            raise ValueError("종료된 회차는 동기화할 수 없습니다.")
         con.execute("UPDATE jobs SET total=? WHERE job_id=?", (len(rows), job_id))
         if full_sync:
             con.execute("DELETE FROM submissions WHERE session_id=?", (session_id,))
         con.commit()
 
-        existing = con.execute("SELECT row_key FROM submissions WHERE session_id=?", (session_id,)).fetchall()
-        seen_keys = {r["row_key"] for r in existing}
+        existing = con.execute("SELECT row_key, photo_accessible FROM submissions WHERE session_id=?", (session_id,)).fetchall()
+        seen_keys = {r["row_key"]: bool(r["photo_accessible"]) for r in existing}
 
         completed = 0
         for r in rows:
-            if r["row_key"] not in seen_keys:
+            if r["row_key"] not in seen_keys or (r["drive_file_id"] and not seen_keys[r["row_key"]]):
                 meta = google_api.file_meta(r["drive_file_id"]) if r["drive_file_id"] else None
                 mime = meta.get("mimeType") if meta else None
                 size = int(meta["size"]) if (meta and meta.get("size")) else None
                 accessible = 1 if (mime and mime.startswith("image/")) else 0
 
+                con.execute("BEGIN IMMEDIATE")
+                if con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()["status"] == "CLOSED":
+                    raise ValueError("종료된 회차는 동기화할 수 없습니다.")
                 con.execute(
-                    """INSERT OR IGNORE INTO submissions (
+                    """INSERT INTO submissions (
                         submission_id, session_id, row_key, table_id, zone_id,
                         submitter, submitted_at, drive_file_id, mime_type, size,
                         photo_accessible, validation_status, created_at
-                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    ON CONFLICT (session_id, row_key) DO UPDATE SET
+                        mime_type=excluded.mime_type, size=excluded.size,
+                        photo_accessible=excluded.photo_accessible""",
                     (new_id("sub"), session_id, r["row_key"], r["table_id"], r["zone_id"],
                      r["submitter"], r["submitted_at"], r["drive_file_id"], mime, size,
                      accessible, "PENDING", now()),
                 )
-                seen_keys.add(r["row_key"])
+                seen_keys[r["row_key"]] = bool(accessible)
 
             completed += 1
             con.execute("UPDATE jobs SET completed=? WHERE job_id=?", (completed, job_id))
             con.commit()
 
-        con.execute(
-            "UPDATE sessions SET sheet_id=?, drive_folder_id=?, last_synced_at=?, status='COLLECTING', updated_at=? WHERE session_id=?",
+        update = con.execute(
+            """UPDATE sessions SET sheet_id=?, drive_folder_id=?, last_synced_at=?,
+               status=CASE WHEN status='DRAFT' THEN 'COLLECTING' ELSE status END, updated_at=?
+               WHERE session_id=? AND status<>'CLOSED'""",
             (sheet_id, drive_folder_id, now(), now(), session_id),
         )
-        validate_submissions(con, session_id)
+        if update.rowcount == 0:
+            raise ValueError("종료된 회차는 동기화할 수 없습니다.")
+        validate_submissions(con, session_id, auto_resolve=auto_resolve)
         con.execute("UPDATE jobs SET status='SUCCEEDED', finished_at=? WHERE job_id=?", (now(), job_id))
         con.commit()
     except Exception as e:
-        failed = json.dumps([{"code": "SYNC_ERROR", "message": str(e)}], ensure_ascii=False)
+        con.rollback()
+        reason = "Google 시트 자동 동기화에 실패했습니다." if auto_resolve else str(e)
+        failed = json.dumps([{"code": "SYNC_ERROR", "message": reason}], ensure_ascii=False)
         con.execute("UPDATE jobs SET status='FAILED', failed_items=?, finished_at=? WHERE job_id=?", (failed, now(), job_id))
         con.commit()
     finally:
         con.close()
 
 
-def run_process(job_id: str, session_id: str, table_ids: list):
+def run_process(job_id: str, session_id: str, table_ids: list, *, automatic=False):
     """백그라운드에서 각 테이블의 사진을 다운로드해 Gemini AI로 판독한다."""
     con = get_db()
     con.execute("UPDATE jobs SET status='RUNNING', started_at=? WHERE job_id=?", (now(), job_id))
@@ -304,6 +379,10 @@ def run_process(job_id: str, session_id: str, table_ids: list):
     completed = 0
 
     for tid in table_ids:
+        session = con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()
+        if not session or session["status"] == "CLOSED":
+            failed.append({"code": "SESSION_CLOSED", "message": "회차가 종료되었습니다."})
+            break
         sub = con.execute(
             "SELECT * FROM submissions WHERE session_id=? AND table_id=? AND validation_status='VALID'",
             (session_id, tid),
@@ -316,34 +395,28 @@ def run_process(job_id: str, session_id: str, table_ids: list):
             con.commit()
             continue
 
+        previous = get_latest_results(con, session_id).get(tid)
         try:
             image_bytes = google_api.download(sub["drive_file_id"])
             ai_res = ai.analyze(image_bytes, sub["mime_type"] or "image/jpeg", tid)
             final_status = ai.judge(ai_res)
+            result = dict(status=final_status, reason=ai_res.reason, confidence=ai_res.confidence,
+                          ai_json=ai_res.model_dump_json())
+        except Exception:
+            reason = "AI 판독에 실패했습니다. 재판독을 요청해 주세요."
+            result = dict(status="ERROR", reason=reason, error_code="AI_ERROR")
+            failed.append({"table_id": tid, "code": "AI_ERROR", "message": reason})
 
-            save_result(
-                con, session_id, tid,
-                source="AI",
-                status=final_status,
-                reason=ai_res.reason,
-                updated_by="AI",
-                confidence=ai_res.confidence,
-                ai_json=ai_res.model_dump_json(),
-                model=ai.MODEL,
-                submission_id=sub["submission_id"],
-            )
-        except Exception as e:
-            save_result(
-                con, session_id, tid,
-                source="AI",
-                status="ERROR",
-                reason=str(e),
-                updated_by="AI",
-                model=ai.MODEL,
-                submission_id=sub["submission_id"],
-                error_code="AI_ERROR",
-            )
-            failed.append({"table_id": tid, "code": "AI_ERROR", "message": str(e)})
+        con.execute("BEGIN IMMEDIATE")
+        session = con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()
+        if not session or session["status"] == "CLOSED":
+            con.rollback()
+            failed.append({"code": "SESSION_CLOSED", "message": "회차가 종료되었습니다."})
+            break
+        current = get_latest_results(con, session_id).get(tid)
+        if not automatic or current == previous:
+            save_result(con, session_id, tid, source="AI", updated_by="AI",
+                        model=ai.MODEL, submission_id=sub["submission_id"], **result)
 
         completed += 1
         con.execute("UPDATE jobs SET completed=? WHERE job_id=?", (completed, job_id))

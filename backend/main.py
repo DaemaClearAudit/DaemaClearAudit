@@ -1,13 +1,19 @@
+import asyncio
 import json
+import os
 import time
+from contextlib import asynccontextmanager, suppress
+from pathlib import Path
+
 from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
-load_dotenv()
+load_dotenv(Path(__file__).with_name(".env"))
 
+import automatic
 import db
 import google_api
 import jobs
@@ -15,7 +21,18 @@ import jobs
 # 서버 시작할 때 DB 테이블 생성
 db.init_db()
 
-app = FastAPI(title="Automatic Cleaning Inspection")
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    task = asyncio.create_task(automatic.poll_forms())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(title="Automatic Cleaning Inspection", lifespan=lifespan)
 
 # 모든 출처(프론트엔드)에서 API 호출 허용
 app.add_middleware(
@@ -106,6 +123,8 @@ def get_table_rows(con, session_id: str) -> list:
         tid = t["table_id"]
         res = latest.get(tid)
         sub = valid_subs.get(tid)
+        if sub and not jobs.matches_submission(res, sub):
+            res = None
         sub_id = sub["submission_id"] if sub else (res["submission_id"] if res else None)
 
         result.append({
@@ -166,48 +185,52 @@ def health():
 @app.post("/api/v1/sessions", status_code=201)
 def create_session(body: SessionCreate):
     con = db.get_db()
+    try:
+        con.execute("BEGIN IMMEDIATE")
 
-    # 오늘 날짜의 몇 번째 회차인지 계산해 ID 생성 (예: sess_20261118_001)
-    date_clean = body.inspection_date.replace("-", "")
-    count = con.execute("SELECT COUNT(*) FROM sessions WHERE inspection_date=?", (body.inspection_date,)).fetchone()[0]
-    session_id = f"sess_{date_clean}_{count + 1:03d}"
+        # 오늘 날짜의 몇 번째 회차인지 계산해 ID 생성 (예: sess_20261118_001)
+        date_clean = body.inspection_date.replace("-", "")
+        count = con.execute(
+            "SELECT COUNT(*) FROM sessions WHERE inspection_date=?", (body.inspection_date,)
+        ).fetchone()[0]
+        session_id = f"sess_{date_clean}_{count + 1:03d}"
 
-    # 테이블 목록이 없으면 A-01 ~ D-04 (4구역 x 4테이블 = 16개) 자동 생성
-    tables = body.tables
-    if not tables:
-        tables = []
-        per_zone = body.expected_table_count // body.zone_count
-        order = 1
-        for z in range(body.zone_count):
-            zone_letter = chr(65 + z)  # 65='A', 66='B', ...
-            for num in range(1, per_zone + 1):
-                tables.append({
-                    "table_id": f"{zone_letter}-{num:02d}",
-                    "zone_id": zone_letter,
-                    "display_order": order,
-                })
-                order += 1
+        # 테이블 목록이 없으면 A-01 ~ D-04 (4구역 x 4테이블 = 16개) 자동 생성
+        tables = body.tables
+        if not tables:
+            tables = []
+            per_zone = body.expected_table_count // body.zone_count
+            order = 1
+            for z in range(body.zone_count):
+                zone_letter = chr(65 + z)  # 65='A', 66='B', ...
+                for num in range(1, per_zone + 1):
+                    tables.append({
+                        "table_id": f"{zone_letter}-{num:02d}",
+                        "zone_id": zone_letter,
+                        "display_order": order,
+                    })
+                    order += 1
 
-    now_str = db.now()
-    con.execute(
-        """INSERT INTO sessions (
-            session_id, inspection_date, started_at, status,
-            expected_table_count, zone_count, sheet_id, drive_folder_id, created_at, updated_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
-        (session_id, body.inspection_date, body.started_at, "DRAFT",
-         body.expected_table_count, body.zone_count, body.sheet_id, body.drive_folder_id, now_str, now_str),
-    )
-
-    for t in tables:
+        now_str = db.now()
         con.execute(
-            "INSERT INTO tables VALUES (?, ?, ?, ?)",
-            (session_id, t["table_id"], t["zone_id"], t["display_order"]),
+            """INSERT INTO sessions (
+                session_id, inspection_date, started_at, status,
+                expected_table_count, zone_count, sheet_id, drive_folder_id, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (session_id, body.inspection_date, body.started_at, "DRAFT",
+             body.expected_table_count, body.zone_count, body.sheet_id, body.drive_folder_id, now_str, now_str),
         )
 
-    con.commit()
-    summary = make_session_summary(con, get_session_or_404(con, session_id))
-    con.close()
-    return summary
+        for t in tables:
+            con.execute(
+                "INSERT INTO tables VALUES (?, ?, ?, ?)",
+                (session_id, t["table_id"], t["zone_id"], t["display_order"]),
+            )
+
+        con.commit()
+        return make_session_summary(con, get_session_or_404(con, session_id))
+    finally:
+        con.close()
 
 
 @app.get("/api/v1/sessions")
@@ -289,16 +312,25 @@ def close_session(session_id: str):
 def sync_sheet(body: SyncInput, bg: BackgroundTasks):
     con = db.get_db()
     s = get_session_or_404(con, body.session_id)
-    sheet_id = body.sheet_id or s["sheet_id"]
+    if s["status"] == "CLOSED":
+        con.close()
+        raise HTTPException(status_code=409, detail="종료된 회차는 동기화할 수 없습니다.")
+    sheet_id = body.sheet_id or s["sheet_id"] or os.getenv("GOOGLE_SHEET_ID")
+    drive_folder_id = (
+        body.drive_folder_id or s["drive_folder_id"] or os.getenv("GOOGLE_DRIVE_FOLDER_ID")
+    )
     if not sheet_id:
         con.close()
         raise HTTPException(status_code=400, detail="sheet_id가 필요합니다.")
 
-    job = jobs.create_job(con, "SYNC", body.session_id, 0, body.model_dump())
+    params = body.model_dump()
+    params["sheet_id"] = sheet_id
+    params["drive_folder_id"] = drive_folder_id
+    job = jobs.create_job(con, "SYNC", body.session_id, 0, params)
     con.commit()
     con.close()
 
-    bg.add_task(jobs.run_sync, job["job_id"], body.session_id, sheet_id, body.drive_folder_id, body.full_sync)
+    bg.add_task(jobs.run_serialized, jobs.run_sync, job["job_id"], body.session_id, sheet_id, drive_folder_id, body.full_sync)
     return {"job_id": job["job_id"], "session_id": body.session_id, "status": "QUEUED", "accepted_at": job["created_at"]}
 
 
@@ -408,7 +440,15 @@ def process_session(session_id: str, bg: BackgroundTasks, body: ProcessInput | N
         body = ProcessInput()
 
     con = db.get_db()
-    get_session_or_404(con, session_id)
+    con.execute("BEGIN IMMEDIATE")
+    try:
+        session = get_session_or_404(con, session_id)
+    except HTTPException:
+        con.close()
+        raise
+    if session["status"] == "CLOSED":
+        con.close()
+        raise HTTPException(status_code=409, detail="종료된 회차는 판독할 수 없습니다.")
 
     all_tables = [r["table_id"] for r in con.execute(
         "SELECT table_id FROM tables WHERE session_id=? ORDER BY display_order", (session_id,)
@@ -426,7 +466,7 @@ def process_session(session_id: str, bg: BackgroundTasks, body: ProcessInput | N
     con.commit()
     con.close()
 
-    bg.add_task(jobs.run_process, job["job_id"], session_id, targets)
+    bg.add_task(jobs.run_serialized, jobs.run_process, job["job_id"], session_id, targets)
     return {"job_id": job["job_id"], "session_id": session_id, "status": "QUEUED", "target_count": len(targets)}
 
 
@@ -468,7 +508,9 @@ def table_detail(session_id: str, table_id: str):
         raise HTTPException(status_code=404, detail="테이블을 찾을 수 없습니다.")
 
     history = [dict(r) for r in con.execute(
-        "SELECT * FROM results WHERE session_id=? AND table_id=? ORDER BY version",
+        """SELECT r.*, s.drive_file_id FROM results r
+           LEFT JOIN submissions s ON r.submission_id=s.submission_id
+           WHERE r.session_id=? AND r.table_id=? ORDER BY r.version""",
         (session_id, table_id),
     ).fetchall()]
 
@@ -482,9 +524,11 @@ def table_detail(session_id: str, table_id: str):
     # 가장 마지막 AI 결과와 현재 최종 결과 찾기
     last_ai = None
     for h in history:
-        if h["source"] == "AI":
+        if h["source"] == "AI" and (not sub or jobs.matches_submission(h, sub)):
             last_ai = h
-    cur = history[-1] if history else None
+    cur = history[-1] if history and row["result_version"] else None
+    if cur is None:
+        last_ai = None
     ai_json = json.loads(last_ai["ai_json"]) if (last_ai and last_ai["ai_json"]) else {}
 
     return {
@@ -621,7 +665,7 @@ def reprocess_table(session_id: str, table_id: str, body: ReprocessInput, bg: Ba
     con.commit()
     con.close()
 
-    bg.add_task(jobs.run_process, job["job_id"], session_id, [table_id])
+    bg.add_task(jobs.run_serialized, jobs.run_process, job["job_id"], session_id, [table_id])
     return {"job_id": job["job_id"], "table_id": table_id, "status": "QUEUED"}
 
 
@@ -670,8 +714,8 @@ def manual_result(session_id: str, table_id: str, body: ManualResultInput):
     con = db.get_db()
     get_session_or_404(con, session_id)
 
-    cur = jobs.get_latest_results(con, session_id).get(table_id)
-    sub_id = cur["submission_id"] if cur else None
+    row = next((item for item in get_table_rows(con, session_id) if item["table_id"] == table_id), None)
+    sub_id = row["submission_id"] if row else None
 
     jobs.save_result(
         con, session_id, table_id,
