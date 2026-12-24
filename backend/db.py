@@ -83,7 +83,7 @@ CREATE TABLE IF NOT EXISTS jobs (
 
 def get_db():
     """SQLite 연결 객체를 반환한다. 결과를 딕셔너리처럼 꺼낼 수 있도록 Row 팩토리를 설정한다."""
-    con = sqlite3.connect(DB_FILE)
+    con = sqlite3.connect(DB_FILE, timeout=30)
     con.row_factory = sqlite3.Row
     return con
 

@@ -19,12 +19,13 @@ const statColors = {
 } as const;
 
 interface InspectionStatsProps {
+  total: number;
   c: Record<Status, number>;
 }
 
-export function InspectionStats({ c }: InspectionStatsProps) {
-  const done = 16 - c.PENDING;
-  const percent = Math.round((done / 16) * 100);
+export function InspectionStats({ c, total }: InspectionStatsProps) {
+  const done = total - c.PENDING;
+  const percent = total ? Math.round((done / total) * 100) : 0;
   const summaries = [
     ["정상", c.PASS, <Check aria-hidden="true" size={15} />, "green", "깨끗하게 완료"],
     ["이상", c.FAIL, <CircleAlert aria-hidden="true" size={15} />, "red", "확인이 필요해요"],
@@ -45,7 +46,10 @@ export function InspectionStats({ c }: InspectionStatsProps) {
         </div>
         <div css={styles.statValue}>
           {percent}
-          <small>%</small> <em>{done} / 16 테이블</em>
+          <small>%</small>{" "}
+          <em>
+            {done} / {total} 테이블
+          </em>
         </div>
         <div css={styles.progressTrack} data-role="progress-track">
           <i style={{ width: `${percent}%` }} />

@@ -1,45 +1,41 @@
 import { PanelRightOpen, Search } from "lucide-react";
 import * as styles from "../../styles";
 import { AREAS, STATUS_INFO } from "../../constants/inspection";
-import type { Filter, InspectionAction, Status, Table } from "../../types";
+import type { AreaFilter, Filter, InspectionAction, Table } from "../../types";
+import { counts } from "../../utils/inspectionStats";
 import { Badge, Photo } from "../../components/inspection/InspectionVisuals";
 import { InspectionDetail } from "../../components/inspection/InspectionDetail";
 
 interface ManagePageProps {
   tables: Table[];
   visibleTables: Table[];
-  counts: Record<Status, number>;
-  selectedArea: string;
+  selectedArea: AreaFilter;
   filter: Filter;
-  selectedId: string;
+  selected: Table | undefined;
   search: string;
   detailOpen: boolean;
   closed: boolean;
   reason: string;
-  overlay: boolean;
   sessionDate: string;
-  onAreaChange: (area: string) => void;
+  onAreaChange: (area: AreaFilter) => void;
   onFilterChange: (filter: Filter) => void;
   onSelectTable: (id: string) => void;
   onSearchChange: (search: string) => void;
   onDetailToggle: (open: boolean) => void;
   onReasonChange: (reason: string) => void;
   onUpdate: (table: Table, action: InspectionAction) => void;
-  onOverlayChange: (overlay: boolean) => void;
 }
 
 export function ManagePage({
   tables,
   visibleTables,
-  counts,
   selectedArea,
   filter,
-  selectedId,
+  selected,
   search,
   detailOpen,
   closed,
   reason,
-  overlay,
   sessionDate,
   onAreaChange,
   onFilterChange,
@@ -48,16 +44,15 @@ export function ManagePage({
   onDetailToggle,
   onReasonChange,
   onUpdate,
-  onOverlayChange,
 }: ManagePageProps) {
-  const selected = tables.find((table) => table.id === selectedId) ?? tables[0];
+  const count = counts(tables);
   const filters: [Filter, number][] = [
     ["전체", tables.length],
-    ["FAIL", counts.FAIL],
-    ["REVIEW", counts.REVIEW],
-    ["ERROR", counts.ERROR],
-    ["PASS", counts.PASS],
-    ["PENDING", counts.PENDING],
+    ["FAIL", count.FAIL],
+    ["REVIEW", count.REVIEW],
+    ["ERROR", count.ERROR],
+    ["PASS", count.PASS],
+    ["PENDING", count.PENDING],
     ["수정됨", tables.filter((table) => table.revised).length],
   ];
 
@@ -80,10 +75,11 @@ export function ManagePage({
           </label>
         </div>
         <div css={styles.areaTabs}>
-          {["전체", ...AREAS].map((area) => (
+          {(["전체", ...AREAS] as const).map((area) => (
             <button
               key={area}
               css={selectedArea === area ? styles.areaTabActive : null}
+              aria-pressed={selectedArea === area}
               onClick={() => onAreaChange(area)}
             >
               {area === "전체" ? "전체 구역" : `${area} 구역`}
@@ -108,7 +104,7 @@ export function ManagePage({
                 key={table.id}
                 css={[
                   styles.tableCard,
-                  selectedId === table.id && detailOpen ? styles.tableCardActive : null,
+                  selected?.id === table.id && detailOpen ? styles.tableCardActive : null,
                 ]}
                 onClick={() => onSelectTable(table.id)}
               >
@@ -116,7 +112,10 @@ export function ManagePage({
                 <div css={styles.tableCardBody}>
                   <div>
                     <strong>{table.id}</strong>
-                    <Badge status={table.status} />
+                    <Badge
+                      status={table.status}
+                      label={table.status === "PENDING" && table.imageUrl ? "판독 대기" : undefined}
+                    />
                   </div>
                   <p>
                     {table.confidence == null
@@ -132,19 +131,18 @@ export function ManagePage({
         </div>
         <p css={styles.tableCount}>{visibleTables.length}개 테이블 표시</p>
       </div>
-      {detailOpen ? (
+      {detailOpen && selected && (
         <InspectionDetail
           table={selected}
           closed={closed}
           reason={reason}
           onReasonChange={onReasonChange}
           onUpdate={onUpdate}
-          overlay={overlay}
-          onOverlayChange={onOverlayChange}
           sessionDate={sessionDate}
           onClose={() => onDetailToggle(false)}
         />
-      ) : (
+      )}
+      {!detailOpen && selected && (
         <button css={styles.openDetailsButton} onClick={() => onDetailToggle(true)}>
           <PanelRightOpen aria-hidden="true" size={16} css={styles.inputIcon} /> 상세 열기
         </button>

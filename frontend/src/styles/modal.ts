@@ -34,22 +34,6 @@ export const modalDescription = css`
   color: rgb(148 163 184);
 `;
 
-export const formLabel = css`
-  margin-top: 1.5rem;
-  display: block;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  font-weight: 700;
-`;
-
-export const formHint = css`
-  margin-top: 0.5rem;
-  font-size: 0.75rem;
-  line-height: 1rem;
-  line-height: 1.625;
-  color: rgb(148 163 184);
-`;
-
 export const modalActions = css`
   margin-top: 25px;
   display: flex;

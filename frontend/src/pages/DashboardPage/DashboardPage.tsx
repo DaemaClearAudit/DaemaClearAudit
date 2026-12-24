@@ -1,7 +1,7 @@
 import type { SerializedStyles } from "@emotion/react";
-import { ArrowRight, Sparkles } from "lucide-react";
+import { ArrowRight } from "lucide-react";
 import * as styles from "../../styles";
-import { counts, areaStatus } from "../../data";
+import { counts, areaStatus } from "../../utils/inspectionStats";
 import { AREAS } from "../../constants/inspection";
 import type { Area, Status, Table } from "../../types";
 import { Badge } from "../../components/inspection/InspectionVisuals";
@@ -20,17 +20,13 @@ const statusStyles: Record<Status, SerializedStyles> = {
   PENDING: styles.miniPending,
 };
 
-function activityStatuses(group: Table[]) {
-  return Array.from({ length: 4 }, (_, index) => group[index]?.status ?? "PENDING");
-}
-
 export function DashboardPage({ tables, onOpenManage, onSelectArea }: DashboardPageProps) {
   return (
     <>
       <div css={styles.sectionHeading}>
         <div>
           <h2>구역별 현황</h2>
-          <p>구역을 선택해 테이블별 점검 결과를 확인하세요.</p>
+          <p>구역을 선택하면 해당 구역의 판독 관리로 이동합니다.</p>
         </div>
         <button css={styles.textButton} onClick={onOpenManage}>
           전체 테이블 보기 <ArrowRight aria-hidden="true" size={13} css={styles.arrowIcon} />
@@ -40,6 +36,10 @@ export function DashboardPage({ tables, onOpenManage, onSelectArea }: DashboardP
         {AREAS.map((area) => {
           const group = tables.filter((table) => table.area === area);
           const count = counts(group);
+          const done = group.length - count.PENDING;
+          const status = areaStatus(group);
+          const inProgress =
+            status === "PENDING" && (done > 0 || group.some((table) => table.imageUrl));
 
           return (
             <button key={area} css={styles.areaCard} onClick={() => onSelectArea(area)}>
@@ -47,14 +47,16 @@ export function DashboardPage({ tables, onOpenManage, onSelectArea }: DashboardP
                 <div>
                   <strong>{area} 구역</strong>
                 </div>
-                <Badge status={areaStatus(group)} />
+                <Badge status={status} label={inProgress ? "진행 중" : undefined} />
               </div>
-              <p>테이블 {4 - count.PENDING} / 4개 점검 완료</p>
+              <p>
+                테이블 {done} / {group.length}개 점검 완료
+              </p>
               <div css={styles.areaActivityGrid} aria-label={`${area} 구역 진행 상태`}>
-                {activityStatuses(group).map((status, index) => (
+                {group.slice(0, 4).map((table) => (
                   <span
-                    key={`${area}-${index}`}
-                    css={[styles.activityCell, statusStyles[status]]}
+                    key={table.id}
+                    css={[styles.activityCell, statusStyles[table.status]]}
                     aria-hidden="true"
                   />
                 ))}
@@ -70,13 +72,6 @@ export function DashboardPage({ tables, onOpenManage, onSelectArea }: DashboardP
             </button>
           );
         })}
-      </div>
-      <div css={styles.prototypeNotice}>
-        <Sparkles aria-hidden="true" size={18} css={styles.noticeIcon} />
-        <div>
-          <b>이 화면은 시연용 프로토타입입니다.</b>
-          <p>사진과 AI 판독 결과는 예시이며, 변경 사항은 현재 브라우저에 저장됩니다.</p>
-        </div>
       </div>
     </>
   );

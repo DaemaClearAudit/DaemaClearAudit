@@ -1,6 +1,5 @@
 import type { Area, Status } from "../types/index.ts";
 
-export const STORAGE_KEY = "classclean-demo-v1";
 export const AREAS: readonly Area[] = ["A", "B", "C", "D"];
 export const STATUS_INFO: Record<Status, readonly [string, string]> = {
   PASS: ["정상", "pass"],

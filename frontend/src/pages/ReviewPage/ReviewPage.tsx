@@ -4,7 +4,7 @@ import * as styles from "../../styles";
 import { AREAS, STATUS_INFO } from "../../constants/inspection";
 import type { InspectionAction, Status, Table } from "../../types";
 import { Badge, Photo } from "../../components/inspection/InspectionVisuals";
-import { InspectionActions, PhotoTabs } from "../../components/inspection/InspectionDetail";
+import { InspectionActions } from "../../components/inspection/InspectionDetail";
 import { formatDate } from "../../utils/formatDate";
 
 interface ReviewPageProps {
@@ -13,10 +13,8 @@ interface ReviewPageProps {
   reviewTable: Table | undefined;
   closed: boolean;
   reason: string;
-  overlay: boolean;
   sessionDate: string;
   onSelectTable: (id: string) => void;
-  onOverlayChange: (overlay: boolean) => void;
   onReasonChange: (reason: string) => void;
   onUpdate: (table: Table, action: InspectionAction) => void;
   onOpenManage: () => void;
@@ -36,10 +34,8 @@ export function ReviewPage({
   reviewTable,
   closed,
   reason,
-  overlay,
   sessionDate,
   onSelectTable,
-  onOverlayChange,
   onReasonChange,
   onUpdate,
   onOpenManage,
@@ -132,8 +128,7 @@ export function ReviewPage({
               {reviewTable.area} 구역 · {formatDate(sessionDate)}
             </span>
           </div>
-          <Photo table={reviewTable} large overlay={overlay} />
-          <PhotoTabs overlay={overlay} onOverlayChange={onOverlayChange} />
+          <Photo table={reviewTable} large />
         </div>
         <div css={styles.reviewResultCard}>
           <div css={styles.resultHeader}>
