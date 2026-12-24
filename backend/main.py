@@ -4,15 +4,17 @@ import os
 import time
 from contextlib import asynccontextmanager, suppress
 from pathlib import Path
+from urllib.parse import urlencode
 
 from dotenv import load_dotenv
-from fastapi import BackgroundTasks, FastAPI, HTTPException
+from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
 from pydantic import BaseModel
 
 load_dotenv(Path(__file__).with_name(".env"))
 
+import ai
 import automatic
 import db
 import google_api
@@ -737,4 +739,80 @@ def manual_result(session_id: str, table_id: str, body: ManualResultInput):
         "updated_by": latest["updated_by"],
         "updated_at": latest["created_at"],
         "result_version": latest["version"],
+    }
+
+
+# ---------------------------------------------------------------- F-09. 책상 QR 자동 지정 & AI 즉석 탐지 테스트
+
+@app.get("/api/v1/sessions/{session_id}/qr-links")
+def get_qr_links(session_id: str):
+    """책상별로 구역·자리 번호가 사전 채움(Pre-filled)된 제출 QR 링크를 반환한다."""
+    con = db.get_db()
+    get_session_or_404(con, session_id)
+    tables = con.execute(
+        "SELECT table_id, zone_id, display_order FROM tables WHERE session_id=? ORDER BY display_order",
+        (session_id,),
+    ).fetchall()
+    con.close()
+
+    form_base = os.getenv("GOOGLE_FORM_URL", "https://docs.google.com/forms/d/e/DEMO_FORM/viewform").strip()
+    zone_entry = os.getenv("GOOGLE_FORM_ZONE_ENTRY", "entry.zone").strip()
+    table_entry = os.getenv("GOOGLE_FORM_TABLE_ENTRY", "entry.table").strip()
+    session_entry = os.getenv("GOOGLE_FORM_SESSION_ENTRY", "").strip()
+
+    items = []
+    for t in tables:
+        tid = t["table_id"]
+        zone = t["zone_id"]
+        num = str(int(tid.split("-")[1])) if "-" in tid and tid.split("-")[1].isdigit() else tid
+        params = {"usp": "pp_url", zone_entry: zone, table_entry: num}
+        if session_entry:
+            params[session_entry] = session_id
+        sep = "&" if "?" in form_base else "?"
+        items.append({
+            "table_id": tid,
+            "zone_id": zone,
+            "table_number": num,
+            "prefill_url": f"{form_base}{sep}{urlencode(params)}",
+        })
+
+    return {
+        "session_id": session_id,
+        "configured": "DEMO_FORM" not in form_base,
+        "items": items,
+    }
+
+
+@app.post("/api/v1/ai/test-photo")
+async def test_photo_detection(
+    file: UploadFile = File(...),
+    table_id: str = Form("DEMO-01"),
+):
+    """설명회/현장 검증용: 사진 1장을 즉석 업로드해 AI 물건 탐지 결과를 바로 확인한다."""
+    image_bytes = await file.read()
+    if not image_bytes:
+        raise HTTPException(status_code=400, detail="이미지 파일이 비어 있습니다.")
+
+    mime_type = file.content_type or "image/jpeg"
+    if not os.getenv("API_KEY"):
+        raise HTTPException(
+            status_code=503,
+            detail="backend/.env에 Gemini API_KEY가 설정되지 않아 실시간 AI 추론을 실행할 수 없습니다.",
+        )
+
+    try:
+        res = ai.analyze(image_bytes, mime_type, table_id)
+        status = ai.judge(res)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"AI 판독 호출 실패: {exc}") from exc
+
+    return {
+        "table_id": res.table_id,
+        "detected_table_id": res.detected_table_id,
+        "status": status,
+        "image_quality": res.image_quality,
+        "confidence": res.confidence,
+        "reason": res.reason,
+        "model": ai.MODEL,
+        "violations": [v.model_dump() for v in res.violations],
     }

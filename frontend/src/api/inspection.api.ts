@@ -1,5 +1,15 @@
 import { apiUrl, request } from "./client";
-import type { AppData, Area, HistoryEntry, Session, Status, Table } from "../types";
+import type {
+  AiPhotoTestResult,
+  AppData,
+  Area,
+  HistoryEntry,
+  QrLinkItem,
+  Session,
+  Status,
+  Table,
+  ViolationItem,
+} from "../types";
 
 interface SessionSummaryResponse {
   session_id: string;
@@ -60,6 +70,8 @@ interface TableDetailResponse {
   } | null;
   ai_result: {
     status: string;
+    image_quality?: string | null;
+    violations?: ViolationItem[];
     reason: string | null;
     confidence: number | null;
   } | null;
@@ -128,6 +140,8 @@ async function getTableData(sessionId: string, row: BackendTableRow): Promise<Ta
     confidence: detail ? (aiResult?.confidence ?? null) : row.confidence,
     revised: source === "MANUAL" || source === "RESET",
     history: mappedHistory,
+    violations: aiResult?.violations ?? [],
+    imageQuality: aiResult?.image_quality ?? null,
     source,
     imageUrl: apiUrl((detail ? detail.image?.url : row.image_url) ?? ""),
     submissionId: (detail ? detail.image?.submission_id : row.submission_id) ?? null,
@@ -234,4 +248,31 @@ export async function waitForApiJob(jobId: string): Promise<JobResponse> {
     if (["SUCCEEDED", "FAILED", "PARTIAL_FAILED"].includes(job.status)) return job;
   }
   throw new Error("판독 작업이 오래 걸리고 있습니다. 잠시 후 새로고침해 주세요.");
+}
+
+export function fetchSessionQrLinks(sessionId: string) {
+  return request<{ session_id: string; configured: boolean; items: QrLinkItem[] }>(
+    `/sessions/${sessionId}/qr-links`,
+  );
+}
+
+export async function testPhotoDetection(file: File, tableId = "DEMO-01"): Promise<AiPhotoTestResult> {
+  const form = new FormData();
+  form.append("file", file);
+  form.append("table_id", tableId);
+  const res = await fetch(apiUrl("/api/v1/ai/test-photo"), {
+    method: "POST",
+    body: form,
+  });
+  if (!res.ok) {
+    let detail = `요청 실패 (${res.status})`;
+    try {
+      const payload = (await res.json()) as { detail?: string };
+      if (payload.detail) detail = payload.detail;
+    } catch {
+      // ignore json parse error
+    }
+    throw new Error(detail);
+  }
+  return (await res.json()) as AiPhotoTestResult;
 }

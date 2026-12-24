@@ -103,6 +103,33 @@ export function InspectionDetail({
           />
         </div>
         <div css={styles.resultReason}>{table.reason || "판독 결과가 없습니다."}</div>
+        {table.violations && table.violations.length > 0 && (
+          <div style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 10 }}>
+            {table.violations.map((v, idx) => (
+              <span
+                key={`${v.type}-${idx}`}
+                style={{
+                  fontSize: 12,
+                  fontWeight: 600,
+                  padding: "4px 9px",
+                  borderRadius: 999,
+                  background: "rgba(220, 38, 38, 0.09)",
+                  color: "#b91c1c",
+                  border: "1px solid rgba(220, 38, 38, 0.18)",
+                }}
+              >
+                {v.label}
+                {v.item_name ? `(${v.item_name})` : ""} ×{v.count}
+                {v.location ? ` · ${v.location}` : ""}
+              </span>
+            ))}
+          </div>
+        )}
+        {table.imageQuality && (
+          <div style={{ fontSize: 12, color: "#64748b", marginTop: 8 }}>
+            사진 화질: <b>{table.imageQuality}</b>
+          </div>
+        )}
         {table.confidence != null && (
           <>
             <div css={styles.confidenceMeta}>

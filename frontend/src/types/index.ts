@@ -10,6 +10,32 @@ export interface HistoryEntry {
   time: string;
 }
 
+export interface ViolationItem {
+  type: string;
+  label: string;
+  count: number;
+  item_name?: string;
+  location?: string;
+}
+
+export interface QrLinkItem {
+  table_id: string;
+  zone_id: string;
+  table_number: string;
+  prefill_url: string;
+}
+
+export interface AiPhotoTestResult {
+  table_id: string;
+  detected_table_id: string | null;
+  status: Status;
+  image_quality: string;
+  confidence: number;
+  reason: string;
+  model: string;
+  violations: ViolationItem[];
+}
+
 export interface Table {
   id: string;
   area: Area;
@@ -18,6 +44,8 @@ export interface Table {
   confidence: number | null;
   revised: boolean;
   history: HistoryEntry[];
+  violations?: ViolationItem[];
+  imageQuality?: string | null;
   source?: string | null;
   imageUrl?: string | null;
   submissionId?: string | null;

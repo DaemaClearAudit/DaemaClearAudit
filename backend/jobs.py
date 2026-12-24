@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import ai
 import google_api
@@ -326,6 +327,19 @@ def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_
                 size = int(meta["size"]) if (meta and meta.get("size")) else None
                 accessible = 1 if (mime and mime.startswith("image/")) else 0
 
+                table_id = r["table_id"]
+                zone_id = r["zone_id"]
+                if not table_id and accessible and r["drive_file_id"] and os.getenv("AUTO_DETECT_TABLE_ID", "true").lower() != "false":
+                    try:
+                        img_bytes = google_api.download(r["drive_file_id"])
+                        detected = ai.detect_table_id(img_bytes, mime or "image/jpeg")
+                        normalized = normalize_table_id("", detected) if detected else None
+                        if normalized:
+                            table_id = normalized
+                            zone_id = normalized[0]
+                    except Exception:
+                        pass
+
                 con.execute("BEGIN IMMEDIATE")
                 if con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()["status"] == "CLOSED":
                     raise ValueError("종료된 회차는 동기화할 수 없습니다.")
@@ -336,9 +350,11 @@ def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_
                         photo_accessible, validation_status, created_at
                     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (session_id, row_key) DO UPDATE SET
+                        table_id=COALESCE(submissions.table_id, excluded.table_id),
+                        zone_id=COALESCE(submissions.zone_id, excluded.zone_id),
                         mime_type=excluded.mime_type, size=excluded.size,
                         photo_accessible=excluded.photo_accessible""",
-                    (new_id("sub"), session_id, r["row_key"], r["table_id"], r["zone_id"],
+                    (new_id("sub"), session_id, r["row_key"], table_id, zone_id,
                      r["submitter"], r["submitted_at"], r["drive_file_id"], mime, size,
                      accessible, "PENDING", now()),
                 )

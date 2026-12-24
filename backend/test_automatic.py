@@ -118,6 +118,50 @@ class AutomaticInspectionTests(unittest.TestCase):
         self.assertEqual(table_detail("second", "A-01")["final_result"]["result_version"], 2)
         self.assertEqual(table_detail("second", "A-01")["final_result"]["status"], "PASS")
 
+    def test_auto_detects_missing_table_id_from_photo(self):
+        self.rows.append(["2026. 11. 25 오후 2:30:00", "", "", "https://drive.google.com/open?id=unlabeled_photo"])
+        with patch.object(jobs.ai, "detect_table_id", return_value="A-01") as detect_mock:
+            automatic.run_cycle()
+            detect_mock.assert_called_once()
+        with closing(db.get_db()) as con:
+            row = con.execute(
+                "SELECT table_id, zone_id, validation_status FROM submissions WHERE drive_file_id='unlabeled_photo'"
+            ).fetchone()
+            self.assertEqual(tuple(row), ("A-01", "A", "VALID"))
+
+    def test_qr_links_and_live_photo_test_endpoint(self):
+        from main import app
+
+        sample_result = jobs.ai.AIResult(
+            table_id="A-01",
+            image_quality="GOOD",
+            violations=[
+                jobs.ai.Violation(type="UNAPPROVED_ITEM", label="허용되지 않은 물품", count=1, item_name="생수병", location="우측 상단")
+            ],
+            reason="우측 상단에 허용되지 않은 물품(생수병)이 놓여 있습니다.",
+            confidence=0.92,
+            detected_table_id="A-01",
+        )
+        with patch.object(jobs.ai, "analyze", return_value=sample_result), patch.object(automatic, "run_cycle"):
+            with TestClient(app) as client:
+                qr_resp = client.get("/api/v1/sessions/second/qr-links")
+                self.assertEqual(qr_resp.status_code, 200)
+                qr_data = qr_resp.json()
+                self.assertEqual(qr_data["items"][0]["table_id"], "A-01")
+                self.assertIn("usp=pp_url", qr_data["items"][0]["prefill_url"])
+
+                test_resp = client.post(
+                    "/api/v1/ai/test-photo",
+                    files={"file": ("desk.jpg", b"fake-jpeg-bytes", "image/jpeg")},
+                    data={"table_id": "A-01"},
+                )
+                self.assertEqual(test_resp.status_code, 200)
+                body = test_resp.json()
+                self.assertEqual(body["status"], "FAIL")
+                self.assertEqual(body["detected_table_id"], "A-01")
+                self.assertEqual(body["violations"][0]["item_name"], "생수병")
+                self.assertEqual(body["violations"][0]["location"], "우측 상단")
+
 
 if __name__ == "__main__":
     unittest.main()

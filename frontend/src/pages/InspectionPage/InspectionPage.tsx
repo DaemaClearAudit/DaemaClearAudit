@@ -1,15 +1,19 @@
+import { useState } from "react";
 import * as styles from "../../styles";
 import { useInspection } from "../../hooks/useInspection";
 import { InspectionStats } from "../../components/inspection/InspectionStats";
 import { Button } from "../../components/common/Button/Button";
 import { Modal } from "../../components/common/Modal/Modal";
+import { AiLiveTestModal, DeskQrModal } from "../../components/inspection/FeedbackToolsModal";
 import { DashboardPage } from "../DashboardPage/DashboardPage";
 import { ManagePage } from "../ManagePage/ManagePage";
 import { ReviewPage } from "../ReviewPage/ReviewPage";
-import { ArrowRight, CalendarDays, Plus, Sparkles, X } from "lucide-react";
+import { ArrowRight, CalendarDays, Plus, QrCode, ScanSearch, Sparkles, X } from "lucide-react";
 import { formatDate } from "../../utils/formatDate";
 import { inspectionRoutes } from "../../router";
 export function InspectionPage() {
+  const [qrOpen, setQrOpen] = useState(false);
+  const [aiTestOpen, setAiTestOpen] = useState(false);
   const {
     data,
     loading,
@@ -119,6 +123,16 @@ export function InspectionPage() {
                     </option>
                   ))}
                 </select>
+              )}
+              {!loading && !loadError && session && (
+                <button css={styles.secondaryButton} onClick={() => setQrOpen(true)}>
+                  <QrCode aria-hidden="true" size={15} css={styles.smallIcon} /> 책상 QR
+                </button>
+              )}
+              {!loading && !loadError && (
+                <button css={styles.secondaryButton} onClick={() => setAiTestOpen(true)}>
+                  <ScanSearch aria-hidden="true" size={15} css={styles.smallIcon} /> AI 테스트
+                </button>
               )}
               {!loading && !loadError && (
                 <button css={styles.primaryButton} onClick={() => setDialogOpen(true)}>
@@ -234,6 +248,8 @@ export function InspectionPage() {
           </div>
         </form>
       </Modal>
+      <DeskQrModal open={qrOpen} sessionId={session?.id ?? null} onClose={() => setQrOpen(false)} />
+      <AiLiveTestModal open={aiTestOpen} onClose={() => setAiTestOpen(false)} />
     </>
   );
 }
