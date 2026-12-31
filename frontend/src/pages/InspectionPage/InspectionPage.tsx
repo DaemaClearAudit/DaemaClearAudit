@@ -59,7 +59,7 @@ export function InspectionPage() {
             <Sparkles aria-hidden="true" size={19} />
           </span>
           <div>
-            <b>ClassClean</b>
+            <b>DaemaCleanAudit</b>
             <small>청소 점검 관리</small>
           </div>
         </div>
