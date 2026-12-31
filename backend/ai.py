@@ -1,6 +1,7 @@
 import os
+import time
 from google import genai
-from google.genai import types
+from google.genai import errors, types
 from pydantic import BaseModel
 
 MODEL = "gemini-3.5-flash-lite"
@@ -60,6 +61,27 @@ TABLE_DETECT_PROMPT = """사진 속 교실 테이블 위에 붙어 있는 테이
 - 번호표가 보이지 않거나 읽을 수 없으면 detected_table_id는 null, confidence는 0.0으로 쓴다."""
 
 
+RETRY_DELAYS = (1, 3)  # 실패 후 기다릴 초. 최대 3번 시도한다.
+
+
+def is_transient(exc: Exception) -> bool:
+    """잠깐 기다리면 풀리는 오류(서버 오류, 요청 한도 초과)인지 판단한다."""
+    if isinstance(exc, errors.ServerError):
+        return True
+    return isinstance(exc, errors.ClientError) and getattr(exc, "code", None) == 429
+
+
+def generate_with_retry(client, **kwargs):
+    """Gemini 호출이 일시적으로 실패하면 잠시 후 다시 시도한다."""
+    for delay in (*RETRY_DELAYS, None):
+        try:
+            return client.models.generate_content(**kwargs)
+        except Exception as exc:
+            if delay is None or not is_transient(exc):
+                raise
+            time.sleep(delay)
+
+
 def judge(result: AIResult) -> str:
     """AI 판독 결과를 받아 최종 상태(PASS / FAIL / REVIEW)를 결정한다."""
     # 1. 사진 품질이 좋지 않거나 AI 확신도가 0.7 미만이면 관리자가 직접 확인(REVIEW)
@@ -77,7 +99,8 @@ def analyze(image_bytes: bytes, mime_type: str, table_id: str) -> AIResult:
     client = genai.Client(api_key=os.getenv("API_KEY"))
     prompt = PROMPT.format(table_id=table_id)
 
-    response = client.models.generate_content(
+    response = generate_with_retry(
+        client,
         model=MODEL,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=mime_type),
@@ -103,7 +126,8 @@ def detect_table_id(image_bytes: bytes, mime_type: str) -> str | None:
     if not api_key:
         return None
     client = genai.Client(api_key=api_key)
-    response = client.models.generate_content(
+    response = generate_with_retry(
+        client,
         model=MODEL,
         contents=[
             types.Part.from_bytes(data=image_bytes, mime_type=mime_type),

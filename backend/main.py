@@ -1,5 +1,6 @@
 import asyncio
 import json
+import logging
 import os
 import time
 from contextlib import asynccontextmanager, suppress
@@ -10,7 +11,7 @@ from dotenv import load_dotenv
 from fastapi import BackgroundTasks, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -50,8 +51,8 @@ app.add_middleware(
 class SessionCreate(BaseModel):
     inspection_date: str
     started_at: str | None = None
-    expected_table_count: int = 16
-    zone_count: int = 4
+    expected_table_count: int = Field(16, ge=1, le=260)
+    zone_count: int = Field(4, ge=1, le=26)  # 구역 이름이 A~Z라서 최대 26개
     tables: list[dict] | None = None
     sheet_id: str | None = None
     drive_folder_id: str | None = None
@@ -94,6 +95,13 @@ class ManualResultInput(BaseModel):
 
 
 # ---------------------------------------------------------------- 공통 조회 도우미 함수
+
+def ensure_session_open(con, session: dict):
+    """종료된 회차면 409 에러를 낸다. 화면뿐 아니라 서버에서도 수정을 막는다."""
+    if session["status"] == "CLOSED":
+        con.close()
+        raise HTTPException(status_code=409, detail="종료된 회차는 수정할 수 없습니다.")
+
 
 def get_session_or_404(con, session_id: str) -> dict:
     """회차 정보를 가져오고, 없으면 404 에러를 낸다."""
@@ -674,7 +682,7 @@ def reprocess_table(session_id: str, table_id: str, body: ReprocessInput, bg: Ba
 @app.post("/api/v1/sessions/{session_id}/tables/{table_id}/reset")
 def reset_to_ai(session_id: str, table_id: str):
     con = db.get_db()
-    get_session_or_404(con, session_id)
+    ensure_session_open(con, get_session_or_404(con, session_id))
 
     last_ai = con.execute(
         "SELECT * FROM results WHERE session_id=? AND table_id=? AND source='AI' ORDER BY version DESC LIMIT 1",
@@ -714,7 +722,7 @@ def reset_to_ai(session_id: str, table_id: str):
 @app.patch("/api/v1/sessions/{session_id}/tables/{table_id}/result")
 def manual_result(session_id: str, table_id: str, body: ManualResultInput):
     con = db.get_db()
-    get_session_or_404(con, session_id)
+    ensure_session_open(con, get_session_or_404(con, session_id))
 
     row = next((item for item in get_table_rows(con, session_id) if item["table_id"] == table_id), None)
     sub_id = row["submission_id"] if row else None
@@ -783,17 +791,26 @@ def get_qr_links(session_id: str):
     }
 
 
+logger = logging.getLogger(__name__)
+ALLOWED_IMAGE_TYPES = {"image/jpeg", "image/png", "image/webp", "image/heic", "image/heif"}
+MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+
+
 @app.post("/api/v1/ai/test-photo")
 async def test_photo_detection(
     file: UploadFile = File(...),
     table_id: str = Form("DEMO-01"),
 ):
     """설명회/현장 검증용: 사진 1장을 즉석 업로드해 AI 물건 탐지 결과를 바로 확인한다."""
-    image_bytes = await file.read()
+    mime_type = file.content_type or ""
+    if mime_type not in ALLOWED_IMAGE_TYPES:
+        raise HTTPException(status_code=415, detail="JPG, PNG, WEBP, HEIC 이미지 파일만 올릴 수 있습니다.")
+
+    image_bytes = await file.read(MAX_UPLOAD_BYTES + 1)
     if not image_bytes:
         raise HTTPException(status_code=400, detail="이미지 파일이 비어 있습니다.")
-
-    mime_type = file.content_type or "image/jpeg"
+    if len(image_bytes) > MAX_UPLOAD_BYTES:
+        raise HTTPException(status_code=413, detail="사진은 20MB 이하만 올릴 수 있습니다.")
     if not os.getenv("API_KEY"):
         raise HTTPException(
             status_code=503,
@@ -804,7 +821,8 @@ async def test_photo_detection(
         res = ai.analyze(image_bytes, mime_type, table_id)
         status = ai.judge(res)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"AI 판독 호출 실패: {exc}") from exc
+        logger.exception("AI 즉석 테스트 판독에 실패했습니다.")
+        raise HTTPException(status_code=502, detail="AI 판독에 실패했습니다. 잠시 후 다시 시도해 주세요.") from exc
 
     return {
         "table_id": res.table_id,
