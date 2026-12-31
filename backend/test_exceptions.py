@@ -42,6 +42,26 @@ class RetryTests(unittest.TestCase):
         self.assertEqual(client.models.generate_content.call_count, 1)
 
 
+class PersonDetectionTests(unittest.TestCase):
+    def make(self, **kwargs):
+        base = dict(table_id="A-01", image_quality="GOOD", violations=[], reason="정상", confidence=0.95)
+        base.update(kwargs)
+        return ai.AIResult(**base)
+
+    def test_person_goes_to_review_even_if_clean(self):
+        self.assertEqual(ai.judge(self.make(has_person=True)), "REVIEW")
+
+    def test_no_person_clean_photo_passes(self):
+        self.assertEqual(ai.judge(self.make(has_person=False)), "PASS")
+
+    def test_analyze_replaces_reason_when_person(self):
+        client = MagicMock()
+        client.models.generate_content.return_value.text = self.make(has_person=True).model_dump_json()
+        with patch.object(ai.genai, "Client", return_value=client):
+            res = ai.analyze(b"img", "image/jpeg", "A-01")
+        self.assertEqual(res.reason, ai.PERSON_REASON)
+
+
 class ApiExceptionTests(unittest.TestCase):
     def setUp(self):
         temporary_dir = self.enterContext(TemporaryDirectory())
@@ -58,6 +78,24 @@ class ApiExceptionTests(unittest.TestCase):
                 con.execute("INSERT INTO tables VALUES (?, 'A-01', 'A', 1)", (session_id,))
             con.commit()
         self.client = TestClient(main.app)
+
+    def test_table_list_marks_person_photo(self):
+        with closing(db.get_db()) as con:
+            con.execute(
+                """INSERT INTO submissions (submission_id, session_id, row_key, table_id, zone_id,
+                       drive_file_id, photo_accessible, validation_status, created_at)
+                   VALUES ('sub1', 'open', 'r1', 'A-01', 'A', 'f1', 1, 'VALID', '2026-12-31T09:00:00')"""
+            )
+            result = ai.AIResult(table_id="A-01", image_quality="GOOD", violations=[],
+                                 reason=ai.PERSON_REASON, confidence=0.9, has_person=True)
+            main.jobs.save_result(con, "open", "A-01", source="AI", status="REVIEW", reason=result.reason,
+                                  confidence=0.9, ai_json=result.model_dump_json(),
+                                  submission_id="sub1", updated_by="AI", model="m")
+            con.commit()
+        res = self.client.get("/api/v1/sessions/open/tables")
+        self.assertTrue(res.json()["items"][0]["has_person"])
+        detail = self.client.get("/api/v1/sessions/open/tables/A-01").json()
+        self.assertTrue(detail["ai_result"]["has_person"])
 
     def test_rejects_zero_zone_count(self):
         res = self.client.post("/api/v1/sessions", json={"inspection_date": "2026-12-31", "zone_count": 0})

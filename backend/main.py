@@ -115,6 +115,18 @@ def get_table_rows(con, session_id: str) -> list:
     """회차의 모든 테이블 목록과 현재 판정 결과를 합쳐서 반환한다."""
     latest = jobs.get_latest_results(con, session_id)
 
+    # 테이블마다 가장 최근 AI 판독에서 얼굴이 찍혔는지 (사진을 흐리게 보여주기 위함)
+    person_subs = set()
+    for r in con.execute(
+        "SELECT table_id, submission_id, ai_json FROM results WHERE session_id=? AND source='AI' ORDER BY version",
+        (session_id,),
+    ).fetchall():
+        has_person = bool(r["ai_json"]) and json.loads(r["ai_json"]).get("has_person", False)
+        if has_person:
+            person_subs.add(r["submission_id"])
+        else:
+            person_subs.discard(r["submission_id"])
+
     valid_subs = {}
     sub_rows = con.execute(
         "SELECT * FROM submissions WHERE session_id=? AND validation_status='VALID'",
@@ -145,6 +157,7 @@ def get_table_rows(con, session_id: str) -> list:
             "source": res["source"] if res else None,
             "confidence": res["confidence"] if res else None,
             "image_url": f"/api/v1/submissions/{sub_id}/photo" if sub_id else None,
+            "has_person": sub_id in person_subs,
             "submission_id": sub_id,
             "submitted_at": sub["submitted_at"] if sub else None,
             "result_version": res["version"] if res else 0,
@@ -556,6 +569,7 @@ def table_detail(session_id: str, table_id: str):
         "ai_result": {
             "status": last_ai["status"],
             "image_quality": ai_json.get("image_quality"),
+            "has_person": ai_json.get("has_person", False),
             "violations": ai_json.get("violations", []),
             "reason": last_ai["reason"],
             "confidence": last_ai["confidence"],
@@ -827,6 +841,7 @@ async def test_photo_detection(
     return {
         "table_id": res.table_id,
         "detected_table_id": res.detected_table_id,
+        "has_person": res.has_person,
         "status": status,
         "image_quality": res.image_quality,
         "confidence": res.confidence,

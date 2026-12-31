@@ -28,6 +28,7 @@ export interface QrLinkItem {
 export interface AiPhotoTestResult {
   table_id: string;
   detected_table_id: string | null;
+  has_person?: boolean;
   status: Status;
   image_quality: string;
   confidence: number;
@@ -48,6 +49,7 @@ export interface Table {
   imageQuality?: string | null;
   source?: string | null;
   imageUrl?: string | null;
+  hasPerson?: boolean;
   submissionId?: string | null;
   submittedAt?: string | null;
   resultVersion?: number;

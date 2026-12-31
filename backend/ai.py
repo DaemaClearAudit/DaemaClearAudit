@@ -33,6 +33,7 @@ class AIResult(BaseModel):
     reason: str
     confidence: float
     detected_table_id: str | None = None  # 사진 속 책상 번호표 자동 인식 결과
+    has_person: bool = False  # 사람 얼굴이 찍혔는지 여부 (손·팔만 보이는 건 제외)
 
 
 class TableIdDetection(BaseModel):
@@ -50,6 +51,7 @@ PROMPT = """너는 학교 테이블 청소 상태 검수원이다. 사진 1장�
 - 사진 속에 테이블 번호표(예: A-01, B-03)가 보이면 detected_table_id에 "A-01" 형식으로 적고, 보이지 않으면 null로 쓴다.
 - 사진이 흐리면 image_quality="BLURRY", 테이블이 잘리거나 가려지면 "PARTIAL", 판단 불가면 "UNUSABLE", 정상이면 "GOOD"으로 쓴다.
 - 물품 종류가 불분명해 허용 여부를 확인할 수 없으면 추측으로 위반을 등록하지 않는다. 확인된 위반이 없고 이 불확실성이 판정에 영향을 주면 confidence를 0.7 미만으로 기록해 관리자 검토로 넘긴다.
+- 사진에 사람의 얼굴이 보이면(일부만 보여도) has_person=true로 쓴다. 손·팔·몸만 보이고 얼굴이 없으면 false로 쓴다.
 - 문제가 없으면 violations는 빈 배열([])로 쓴다.
 - reason에는 판정 근거를 한국어 한 문장으로 쓴다. 허용되지 않은 물품이 보이면 실제로 식별한 물품 이름을, 검토가 필요하면 불확실한 부분을 적는다.
 - confidence는 0.0 ~ 1.0 사이의 확신도다.
@@ -60,6 +62,8 @@ TABLE_DETECT_PROMPT = """사진 속 교실 테이블 위에 붙어 있는 테이
 - 번호표가 명확히 보이면 detected_table_id에 "구역-번호"(예: "A-01") 형식으로 쓰고 confidence를 0.0~1.0으로 기록한다.
 - 번호표가 보이지 않거나 읽을 수 없으면 detected_table_id는 null, confidence는 0.0으로 쓴다."""
 
+
+PERSON_REASON = "사진에 사람 얼굴이 찍혀 있어 책상만 나오도록 다시 제출해야 합니다."
 
 RETRY_DELAYS = (1, 3)  # 실패 후 기다릴 초. 최대 3번 시도한다.
 
@@ -84,6 +88,9 @@ def generate_with_retry(client, **kwargs):
 
 def judge(result: AIResult) -> str:
     """AI 판독 결과를 받아 최종 상태(PASS / FAIL / REVIEW)를 결정한다."""
+    # 0. 얼굴이 찍힌 사진은 판독하지 않고 관리자 확인(REVIEW)으로 넘긴다 (개인정보 보호)
+    if result.has_person:
+        return "REVIEW"
     # 1. 사진 품질이 좋지 않거나 AI 확신도가 0.7 미만이면 관리자가 직접 확인(REVIEW)
     if result.image_quality != "GOOD" or result.confidence < 0.7:
         return "REVIEW"
@@ -114,6 +121,8 @@ def analyze(image_bytes: bytes, mime_type: str, table_id: str) -> AIResult:
 
     result = AIResult.model_validate_json(response.text)
     result.table_id = table_id
+    if result.has_person:
+        result.reason = PERSON_REASON
     for v in result.violations:
         if v.type in VIOLATION_LABELS:
             v.label = VIOLATION_LABELS[v.type]

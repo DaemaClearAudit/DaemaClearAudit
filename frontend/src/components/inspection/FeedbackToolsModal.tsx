@@ -223,6 +223,7 @@ export function AiLiveTestModal({ open, onClose }: AiTestModalProps) {
               <span>신뢰도: <b>{Math.round(result.confidence * 100)}%</b></span>
               <span>화질: <b>{result.image_quality}</b></span>
               {result.detected_table_id && <span>인식된 책상 번호: <b>{result.detected_table_id}</b></span>}
+              {result.has_person && <span>얼굴 감지: <b>예 (재제출 필요)</b></span>}
             </div>
             {result.violations.length > 0 && (
               <div style={{ display: "flex", flexWrap: "wrap", gap: 6 }}>

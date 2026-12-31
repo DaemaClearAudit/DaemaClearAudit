@@ -34,6 +34,7 @@ interface BackendTableRow {
   source: string | null;
   confidence: number | null;
   image_url: string | null;
+  has_person?: boolean;
   submission_id: string | null;
   submitted_at: string | null;
   result_version: number;
@@ -71,6 +72,7 @@ interface TableDetailResponse {
   ai_result: {
     status: string;
     image_quality?: string | null;
+    has_person?: boolean;
     violations?: ViolationItem[];
     reason: string | null;
     confidence: number | null;
@@ -144,6 +146,7 @@ async function getTableData(sessionId: string, row: BackendTableRow): Promise<Ta
     imageQuality: aiResult?.image_quality ?? null,
     source,
     imageUrl: apiUrl((detail ? detail.image?.url : row.image_url) ?? ""),
+    hasPerson: (detail ? aiResult?.has_person : row.has_person) ?? false,
     submissionId: (detail ? detail.image?.submission_id : row.submission_id) ?? null,
     submittedAt: (detail ? detail.image?.submitted_at : row.submitted_at) ?? null,
     resultVersion: history && historyVersion >= (resultVersion ?? 0) ? resultVersion : undefined,

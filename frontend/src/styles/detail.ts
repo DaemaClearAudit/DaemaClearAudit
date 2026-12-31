@@ -293,6 +293,35 @@ export const submittedPhotoLarge = css`
   object-fit: contain;
 `;
 
+export const blurredPhoto = css`
+  filter: blur(18px);
+  transform: scale(1.1);
+`;
+
+export const personNotice = css`
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background-color: rgb(15 23 42 / 0.35);
+  color: rgb(255 255 255);
+  & strong {
+    font-size: 11px;
+  }
+  & button {
+    border: 1px solid rgb(255 255 255 / 0.7);
+    border-radius: 6px;
+    background: transparent;
+    padding: 3px 10px;
+    font-size: 11px;
+    color: inherit;
+    cursor: pointer;
+  }
+`;
+
 export const pendingPhoto = css`
   background-color: rgb(246 248 251) !important;
 `;

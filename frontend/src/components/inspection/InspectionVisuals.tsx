@@ -16,7 +16,10 @@ export const Badge = ({ status, label }: { status: Status; label?: string }) => 
 );
 export function Photo({ table, large = false }: { table: Table; large?: boolean }) {
   const [failedImageUrl, setFailedImageUrl] = useState<string | null>(null);
+  const [revealedImageUrl, setRevealedImageUrl] = useState<string | null>(null);
   const imageUrl = table.imageUrl;
+  // 얼굴이 찍힌 사진은 흐리게 보여주고, 상세 화면에서만 원본을 볼 수 있게 한다.
+  const hidePerson = Boolean(table.hasPerson) && revealedImageUrl !== imageUrl;
   const waitingForPhoto = !imageUrl && table.status === "PENDING";
 
   return (
@@ -29,14 +32,34 @@ export function Photo({ table, large = false }: { table: Table; large?: boolean 
       data-photo={large ? "large" : "default"}
     >
       {imageUrl && imageUrl !== failedImageUrl ? (
-        <img
-          key={imageUrl}
-          css={[styles.submittedPhoto, large ? styles.submittedPhotoLarge : null]}
-          src={imageUrl}
-          alt={`${table.id} 제출 사진`}
-          loading={large ? "eager" : "lazy"}
-          onError={() => setFailedImageUrl(imageUrl)}
-        />
+        <>
+          <img
+            key={imageUrl}
+            css={[
+              styles.submittedPhoto,
+              large ? styles.submittedPhotoLarge : null,
+              hidePerson ? styles.blurredPhoto : null,
+            ]}
+            src={imageUrl}
+            alt={
+              hidePerson
+                ? `${table.id} 제출 사진 (얼굴이 찍혀 흐리게 표시)`
+                : `${table.id} 제출 사진`
+            }
+            loading={large ? "eager" : "lazy"}
+            onError={() => setFailedImageUrl(imageUrl)}
+          />
+          {hidePerson && (
+            <div css={styles.personNotice}>
+              <strong>얼굴이 찍힌 사진이에요</strong>
+              {large && (
+                <button type="button" onClick={() => setRevealedImageUrl(imageUrl)}>
+                  원본 보기
+                </button>
+              )}
+            </div>
+          )}
+        </>
       ) : (
         <>
           <div css={styles.photoSymbol} data-photo="symbol">
