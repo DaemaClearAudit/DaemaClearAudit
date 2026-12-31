@@ -1,4 +1,5 @@
 import json
+import logging
 import os
 import re
 import ai
@@ -9,6 +10,7 @@ from threading import Lock
 from zoneinfo import ZoneInfo
 
 job_lock = Lock()
+logger = logging.getLogger(__name__)
 
 
 def run_serialized(task, *args):
@@ -338,7 +340,7 @@ def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_
                             table_id = normalized
                             zone_id = normalized[0]
                     except Exception:
-                        pass
+                        logger.exception("책상 번호표 자동 인식에 실패했습니다. (session=%s)", session_id)
 
                 con.execute("BEGIN IMMEDIATE")
                 if con.execute("SELECT status FROM sessions WHERE session_id=?", (session_id,)).fetchone()["status"] == "CLOSED":
@@ -376,6 +378,7 @@ def run_sync(job_id: str, session_id: str, sheet_id: str, drive_folder_id, full_
         con.execute("UPDATE jobs SET status='SUCCEEDED', finished_at=? WHERE job_id=?", (now(), job_id))
         con.commit()
     except Exception as e:
+        logger.exception("Google 시트 동기화에 실패했습니다. (session=%s, job=%s)", session_id, job_id)
         con.rollback()
         reason = "Google 시트 자동 동기화에 실패했습니다." if auto_resolve else str(e)
         failed = json.dumps([{"code": "SYNC_ERROR", "message": reason}], ensure_ascii=False)
@@ -419,6 +422,7 @@ def run_process(job_id: str, session_id: str, table_ids: list, *, automatic=Fals
             result = dict(status=final_status, reason=ai_res.reason, confidence=ai_res.confidence,
                           ai_json=ai_res.model_dump_json())
         except Exception:
+            logger.exception("AI 판독에 실패했습니다. (session=%s, table=%s)", session_id, tid)
             reason = "AI 판독에 실패했습니다. 재판독을 요청해 주세요."
             result = dict(status="ERROR", reason=reason, error_code="AI_ERROR")
             failed.append({"table_id": tid, "code": "AI_ERROR", "message": reason})

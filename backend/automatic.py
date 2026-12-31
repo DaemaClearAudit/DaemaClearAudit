@@ -78,5 +78,5 @@ async def poll_forms():
         try:
             await asyncio.to_thread(run_cycle)
         except Exception:
-            logger.error("자동 제출 처리 중 오류가 발생했습니다.")
+            logger.exception("자동 제출 처리 중 오류가 발생했습니다.")
         await asyncio.sleep(INTERVAL_SECONDS)
